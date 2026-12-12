@@ -1,6 +1,6 @@
 ---
 name: llm-wiki
-description: Initialize and maintain a persistent, interlinked Markdown knowledge base (LLM Wiki, 知识库) for research and personal growth from Markdown, text, web pages, PDFs, images, video, and Office files. Use when the user wants to create an LLM Wiki, ingest sources, query or synthesize maintained knowledge, file a useful answer back into the wiki, audit contradictions and stale or orphan pages, or evolve the wiki schema. Do not use for one-off document Q&A that should not become a persistent knowledge base.
+description: Initialize and maintain a persistent, interlinked Markdown knowledge base (LLM Wiki, 知识库) for research and personal growth from Markdown, text, web pages, PDFs, images, video, and Office files, including capture from WeChat articles, Douyin, WeChat Channels, and YouTube through the integrated crawler. Use when the user wants to create an LLM Wiki, download social/media sources into it, ingest sources, query or synthesize maintained knowledge, file a useful answer back into the wiki, audit contradictions and stale or orphan pages, or evolve the wiki schema. Do not use for one-off document Q&A that should not become a persistent knowledge base.
 metadata:
   short-description: Build and maintain an LLM Wiki
 ---
@@ -12,7 +12,7 @@ metadata:
 ## 先判定工作区
 
 - 本 `SKILL.md` 所在目录是 Skill 源码目录，不是 Wiki 数据目录。
-- Wiki 根目录由用户指定；未指定时使用当前工作目录。
+- Wiki 根目录必须在初始化时由用户明确指定；未指定时先询问，不要自行选择目录。
 - 如果当前目录看起来是 Skill 源码目录（同时存在 `SKILL.md`、`references/` 和 `scripts/`），不要在其中初始化 Wiki，先询问目标路径。
 - Wiki 初始化后，以目标根目录的 `AGENTS.md` 为权威 schema。若本 Skill 与目标 `AGENTS.md` 冲突，优先目标 schema，除非用户要求升级它。
 
@@ -34,7 +34,7 @@ metadata:
 当目标工程还没有 Wiki 结构时：
 
 1. 阅读 `references/schema.md`。
-2. 确认目标根目录。若用户未指定，使用当前工作目录；若当前目录是 Skill 源码目录，先询问。
+2. 确认目标根目录。若用户未指定，先询问；不要默认使用当前工作目录，也不要初始化在 Skill 源码目录。
 3. 运行初始化脚本，或复制 `assets/wiki-template/` 到目标根目录。
 4. 检查生成后的 `AGENTS.md`、`wiki/index.md` 和 `wiki/log.md`。
 5. 只汇报创建结果，不擅自导入示例知识。
@@ -53,6 +53,36 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 4. 创建或更新来源页、相关实体/概念/主题页；需要跨来源综合时创建或更新 synthesis 页。
 5. 更新 `wiki/index.md`、`wiki/log.md`，然后运行 lint。
 6. 汇报新增/修改页面、关键结论、冲突和待补资料。
+
+#### 内置 crawler 来源包
+
+当用户要求把微信公众号文章、抖音、视频号或 YouTube 内容直接下载到知识库时：
+
+1. 确认用户已在目标根目录运行初始化脚本。初始化会创建 `.inbox/crawler/` 和 `.compile-queue/`。
+2. 使用本 Skill 内置的 `scripts/crawler` 抓取；指定 `--wiki-root` 后会在当前进程直接调用 importer，不启动外部 crawler 命令：
+
+```bash
+python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
+  --wiki-root '<target-root>'
+```
+
+3. importer 会完成确定性步骤：内容哈希去重、原始资料原子写入 `raw/`、视频转录、来源页骨架、公众号发布者/作者实体页、index/log 和 `.compile-queue/` 任务。
+4. 使用队列脚本选择待编译来源：
+
+```bash
+python3 <skill-dir>/scripts/compile_queue.py --root '<target-root>' --next --json
+```
+
+5. 把对应来源页从 `compile_status: pending` 编译为摘要、关键主张、带章节或时间戳的引用，并补入已有概念和主题页。
+6. 编译完成后标记任务和来源页状态：
+
+```bash
+python3 <skill-dir>/scripts/compile_queue.py --root '<target-root>' \
+  --complete '<queue-file>'
+```
+
+7. 再次更新 index/log 并运行 lint。
+8. 不要为视频编造未转录内容；转录失败时只总结可确认的元数据，并在来源页保留缺口。
 
 ### Query
 

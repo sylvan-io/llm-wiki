@@ -26,7 +26,7 @@
 
 ### 步骤
 
-1. 确认目标根目录。不要把 Skill 源码目录误当成目标 Wiki。
+1. 要求用户明确指定目标根目录。不要默认使用当前目录，也不要把 Skill 源码目录误当成目标 Wiki。
 2. 检查是否已有 `AGENTS.md`、`raw/` 或 `wiki/`。已有内容时先分析并说明如何兼容，不要覆盖。
 3. 使用初始化脚本：
 
@@ -72,6 +72,18 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 - 不要修改或删除用户原有文件。
 
 各格式的提取工具、引用定位和失败处理见 `references/ingestion-formats.md`。
+
+### 内置 crawler 来源包
+
+当来源由内置 crawler 直接下载到 Wiki 时，确定性部分由 `scripts/import_source.py` 完成：
+
+1. 校验 `bundle.json` 和主文件。
+2. 以 `platform + content_type + external_id` 识别逻辑来源，以主文件 SHA-256 识别内容版本。
+3. 将原件写入 `raw/articles/` 或 `raw/videos/`，视频转录写入 `raw/derived/`。
+4. 生成来源页骨架、公众号发布者实体和作者实体；非微信平台生成作者/频道实体。
+5. 更新 index/log，并把任务写入 `.compile-queue/`。
+
+随后 Agent 使用 `scripts/compile_queue.py --next --json` 领取任务，完成来源摘要和引用后使用 `--complete` 标记完成。转录失败时仍保留视频和元数据，不根据未转录视频编造内容。
 
 ### 分析内容
 

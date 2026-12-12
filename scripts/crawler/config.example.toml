@@ -1,0 +1,69 @@
+# Copy this file to config.toml and adjust as needed.
+
+[storage]
+output_dir = "output"
+
+[browser]
+# Leave empty to auto-detect Chrome.
+chrome_path = ""
+debug_port = 9222
+profile_dir = ".data/chrome-profile"
+startup_timeout_seconds = 20
+# false: only attach to an already-running Chrome with CDP enabled.
+# true: launch a separate Chrome if no attachable instance is found.
+launch_if_missing = false
+
+[wechat]
+default_limit = 10
+request_interval_seconds = 1.0
+asset_timeout_seconds = 30
+max_asset_bytes = 209715200
+
+[[wechat.accounts]]
+name = "示例公众号"
+url = "https://mp.weixin.qq.com/mp/profile_ext?action=home&__biz=REPLACE_ME&scene=124#wechat_redirect"
+
+[douyin]
+# 播放器加载与人工验证等待时间。
+page_timeout_seconds = 20
+# 下载媒体流和转封装 MP4 的超时时间。
+asset_timeout_seconds = 60
+transcode_timeout_seconds = 300
+max_asset_bytes = 536870912
+# 需要系统已安装 yt-dlp / ffmpeg / ffprobe。
+ffmpeg_path = "ffmpeg"
+ffprobe_path = "ffprobe"
+# 单视频优先使用 yt-dlp；Cookie 从当前 Chrome CDP 会话临时导出。
+use_ytdlp = true
+yt_dlp_path = "yt-dlp"
+yt_dlp_format = "bv*+ba/b"
+# yt-dlp 失败时回退现有 CDP 播放器提取。
+fallback_to_cdp = true
+
+[youtube]
+request_interval_seconds = 0.5
+metadata_timeout_seconds = 60
+download_timeout_seconds = 900
+max_asset_bytes = 4294967296
+# 需要系统已安装 yt-dlp / ffmpeg / ffprobe，也可填写绝对路径。
+yt_dlp_path = "yt-dlp"
+ffmpeg_path = "ffmpeg"
+ffprobe_path = "ffprobe"
+# 优先下载 H.264 + M4A，失败后回退到最佳可用格式。
+format = "bv*[vcodec^=avc1]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+
+[channels]
+# 视频号页面加载与人工验证等待时间。
+page_timeout_seconds = 20
+# 等待 feed 接口响应的网络空闲时长。
+network_idle_seconds = 1.0
+# 下载媒体流和转封装 MP4 的超时时间。
+asset_timeout_seconds = 120
+transcode_timeout_seconds = 600
+max_asset_bytes = 4294967296
+# 需要系统已安装 ffmpeg / ffprobe。
+ffmpeg_path = "ffmpeg"
+ffprobe_path = "ffprobe"
+# 视频号仅加密文件前 N 字节（ISAAC64 XOR），0 表示不解密。
+decrypt_bytes = 131072
+request_interval_seconds = 0.5

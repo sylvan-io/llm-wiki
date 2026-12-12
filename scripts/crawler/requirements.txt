@@ -1,0 +1,8 @@
+beautifulsoup4>=4.12,<5
+markdownify>=0.13,<2
+PyYAML>=6.0,<7
+requests>=2.31,<3
+tomli>=2.0,<3; python_version < "3.11"
+websocket-client>=1.7,<2
+
+yt-dlp>=2025.1,<2027

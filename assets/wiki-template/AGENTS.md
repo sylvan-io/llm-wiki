@@ -14,6 +14,8 @@
 raw/                不可变原始资料
 raw/assets/         图片和附件
 raw/derived/        OCR、转录、文本提取等派生内容
+.inbox/crawler/     crawler 暂存在途来源包
+.compile-queue/     待 LLM 编译的来源任务
 wiki/index.md       内容目录
 wiki/log.md         追加式操作日志
 wiki/sources/       单个来源的结构化摘要
@@ -81,6 +83,7 @@ retrieved: "YYYY-MM-DD"
 - PDF：优先文本层；扫描件使用 OCR，并保留页码边界。
 - 图片：放入 `raw/assets/` 后单独查看；OCR、图表读数和视觉推断标明不确定性。
 - 视频：优先使用字幕或文字稿，引用必须带时间戳；未查看的画面不能声称已理解。
+- 内置 crawler 来源：视频原件必须保存在 `raw/videos/`，转录保存在 `raw/derived/`；微信来源同时维护公众号发布者实体和文章作者实体。
 - Office：Word 保留章节，Excel 记录工作表和单元格，PowerPoint 记录幻灯片编号；不执行宏、脚本或外部命令。
 - 工具选择、派生文件命名和失败处理的详细规则由 LLM Wiki Skill 提供；若 Skill 不在当前环境中，按本节约束执行。
 
