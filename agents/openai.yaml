@@ -1,0 +1,6 @@
+interface:
+  display_name: "LLM Wiki"
+  short_description: "Maintain a persistent research and personal-growth wiki"
+  default_prompt: "Use $llm-wiki to initialize and maintain a persistent research and personal-growth knowledge base in this project."
+policy:
+  allow_implicit_invocation: true
