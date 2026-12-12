@@ -1,0 +1,6 @@
+output_dir: output
+
+profiles:
+  - name: "示例抖音账号"
+    url: "https://www.douyin.com/user/REPLACE_ME"
+    limit: 10

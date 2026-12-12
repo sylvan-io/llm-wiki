@@ -27,10 +27,16 @@
 │   └── page-templates.md
 ├── scripts/
 │   ├── init_wiki.py
+│   ├── import_source.py
+│   ├── compile_queue.py
+│   ├── crawl.py
+│   ├── crawler/
 │   ├── search_wiki.py
 │   └── lint_wiki.py
 ├── tests/
-│   └── test_scripts.py
+│   ├── test_scripts.py
+│   ├── test_import_source.py
+│   └── test_crawler_integration.py
 └── assets/
     └── wiki-template/
         ├── AGENTS.md
@@ -46,6 +52,7 @@
 - 在目标工程 `AGENTS.md` 中固化 ingest、query、lint 和维护规则。
 - 无第三方依赖的全文搜索，覆盖 Wiki、原始文本和 `raw/derived/`。
 - 检查 frontmatter、链接、索引覆盖、孤立页面和日志格式。
+- 使用内置 crawler 直接抓取公众号、抖音、视频号和 YouTube，自动完成去重、原始资料入库、视频转录、来源页和作者实体页生成。
 - 默认不修改 `raw/`、不自动 commit、不自动归档查询结果。
 
 ## 安装
@@ -87,6 +94,8 @@ wiki/entities/
 wiki/concepts/
 wiki/topics/
 wiki/syntheses/
+.inbox/crawler/
+.compile-queue/
 ```
 
 ### Ingest
@@ -96,6 +105,51 @@ Use $llm-wiki to ingest raw/articles/example.md into the wiki.
 ```
 
 默认先给出变更计划，确认后更新来源页、实体/概念/主题页、index 和 log。
+
+### 使用内置 crawler 直接入库
+
+先初始化用户指定的知识库根目录：
+
+```bash
+python3 <skill-dir>/scripts/init_wiki.py --root /path/to/knowledge --title "Knowledge"
+```
+
+下载并直接在当前进程完成入库：
+
+```bash
+python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
+  --wiki-root /path/to/knowledge
+```
+
+默认行为：
+
+- 原始资料写入 `raw/`，视频使用 `faster-whisper base` 转录到 `raw/derived/`。
+- 生成来源页骨架、公众号发布者实体和作者实体；非微信平台生成作者/频道实体。
+- 在 `.compile-queue/` 写入待编译任务。随后由 `$llm-wiki` 完成来源摘要、关键主张和引用定位。
+
+查看并完成待编译任务：
+
+```bash
+python3 <skill-dir>/scripts/compile_queue.py --root /path/to/knowledge --next --json
+python3 <skill-dir>/scripts/compile_queue.py --root /path/to/knowledge \
+  --complete <queue-file>
+```
+
+也可以只运行确定性 importer：
+
+```bash
+python3 <skill-dir>/scripts/import_source.py \
+  --root /path/to/knowledge \
+  --bundle-root /path/to/bundles \
+  --move \
+  --asr-model base
+```
+
+内置 crawler 的第三方依赖位于 `scripts/crawler/requirements.txt`。运行抓取前需安装依赖，并确保 `yt-dlp`、`ffmpeg`、`ffprobe` 和可选的 `faster-whisper` 在 `PATH` 中。
+
+```bash
+python3 -m pip install -r <skill-dir>/scripts/crawler/requirements.txt
+```
 
 ### Query
 
@@ -126,4 +180,4 @@ python3 -m unittest discover -s tests -v
 python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" .
 ```
 
-三个脚本只使用 Python 标准库。建议使用 Python 3.9 或更高版本。
+Wiki 基础脚本只使用 Python 标准库；内置 crawler 使用 `scripts/crawler/requirements.txt` 中的可选依赖。建议使用 Python 3.9 或更高版本。

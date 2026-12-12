@@ -20,6 +20,11 @@ TEXT_SUFFIXES = {
     ".csv",
 }
 
+RUNTIME_DIRS = (
+    ".inbox/crawler",
+    ".compile-queue",
+)
+
 
 def parse_date(value: str) -> str:
     try:
@@ -103,6 +108,8 @@ def initialize(root: Path, title: str, day: str, dry_run: bool) -> int:
 
     try:
         root.mkdir(parents=True, exist_ok=True)
+        for runtime_dir in RUNTIME_DIRS:
+            (root / runtime_dir).mkdir(parents=True, exist_ok=True)
         for source in files:
             target = target_path_for(root, template_root, source)
             target.parent.mkdir(parents=True, exist_ok=True)

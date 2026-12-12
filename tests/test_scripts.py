@@ -44,6 +44,8 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue((self.root / "raw/assets").is_dir())
         self.assertTrue((self.root / "raw/derived").is_dir())
         self.assertTrue((self.root / "wiki/index.md").is_file())
+        self.assertTrue((self.root / ".inbox/crawler").is_dir())
+        self.assertTrue((self.root / ".compile-queue").is_dir())
         self.assertIn("Test Wiki", (self.root / "AGENTS.md").read_text(encoding="utf-8"))
 
         second = run_script("init_wiki.py", "--root", str(self.root))
