@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+from functools import lru_cache
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ TEXT_SUFFIXES = {
     ".srt",
     ".vtt",
 }
+PDF_FRAGMENT_DIRS = {"chapters", "pages", "tables"}
 
 
 @dataclass
@@ -48,7 +50,86 @@ def terms_for(query: str) -> list[str]:
     return [term.casefold() for term in re.findall(r"\S+", query) if term]
 
 
-def searchable_files(root: Path, scope: str) -> list[Path]:
+def _pdf_extraction_parts(path: Path) -> tuple[Path, Path, Path] | None:
+    parts = path.parts
+    if "extractions" not in parts:
+        return None
+    index = parts.index("extractions")
+    if index == 0:
+        return None
+    capture_dir = Path(*parts[:index])
+    extraction_dir = Path(*parts[: index + 2])
+    try:
+        relative = path.relative_to(extraction_dir)
+    except ValueError:
+        return None
+    return capture_dir, extraction_dir, relative
+
+
+@lru_cache(maxsize=None)
+def _current_pdf_extraction(capture_dir: Path) -> Path | None:
+    latest = capture_dir / "latest.json"
+    if latest.is_file():
+        try:
+            data = json.loads(latest.read_text(encoding="utf-8"))
+            value = str(data.get("extraction_path") or "").strip()
+            if value:
+                candidate = (capture_dir / value).resolve(strict=False)
+                if candidate.is_dir():
+                    return candidate
+            content = str(data.get("content_path") or "").strip()
+            if content:
+                candidate = Path(content).expanduser()
+                if not candidate.is_absolute():
+                    candidate = capture_dir / candidate
+                candidate = candidate.resolve(strict=False)
+                if candidate.parent.is_dir():
+                    return candidate.parent
+        except (OSError, ValueError, TypeError):
+            pass
+    manifests = sorted(
+        (capture_dir / "extractions").glob("*/manifest.json"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    return manifests[0].parent if manifests else None
+
+
+def should_search_pdf_path(path: Path, *, include_fragments: bool) -> bool:
+    """Return whether a path under a PDF extraction should be searched."""
+
+    parts = path.parts
+    if (
+        "documents" in parts
+        and "pdf" in parts
+        and path.name in {"metadata.json", "bundle.json"}
+    ):
+        return False
+    if path.name == "latest.json" and (path.parent / "extractions").is_dir():
+        return False
+    parsed = _pdf_extraction_parts(path)
+    if parsed is None:
+        return True
+    capture_dir, extraction_dir, relative = parsed
+    current = _current_pdf_extraction(capture_dir)
+    if current is not None:
+        try:
+            extraction_dir.resolve(strict=False).relative_to(current.resolve(strict=False))
+        except ValueError:
+            return False
+    if relative.as_posix() == "content.md":
+        return True
+    if include_fragments and relative.parts and relative.parts[0] in PDF_FRAGMENT_DIRS:
+        return True
+    return False
+
+
+def searchable_files(
+    root: Path,
+    scope: str,
+    *,
+    include_fragments: bool = False,
+) -> list[Path]:
     files: list[Path] = []
     for directory in SCOPE_DIRS[scope]:
         base = root / directory
@@ -60,6 +141,7 @@ def searchable_files(root: Path, scope: str) -> list[Path]:
             if path.is_file()
             and path.suffix.lower() in TEXT_SUFFIXES
             and not any(part.startswith(".") for part in path.relative_to(root).parts)
+            and should_search_pdf_path(path, include_fragments=include_fragments)
         )
     return sorted(set(files))
 
@@ -145,6 +227,14 @@ def main() -> int:
         help="Show every matching line instead of one best line per file.",
     )
     parser.add_argument(
+        "--include-fragments",
+        action="store_true",
+        help=(
+            "Also search chapters/, pages/, and tables/ in the current PDF "
+            "extraction selected by latest.json. Default: false."
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit machine-readable JSON.",
@@ -166,7 +256,11 @@ def main() -> int:
         print("error: query cannot be empty", file=sys.stderr)
         return 2
 
-    files = searchable_files(root, args.scope)
+    files = searchable_files(
+        root,
+        args.scope,
+        include_fragments=args.include_fragments,
+    )
     if not files:
         print(
             f"error: no searchable text files found under scope '{args.scope}' in {root}",

@@ -1,0 +1,3 @@
+# Optional Python PDF extraction backends. Poppler is a system dependency.
+PyMuPDF>=1.26,<2
+pypdf>=6,<7

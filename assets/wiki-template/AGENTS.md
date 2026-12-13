@@ -14,7 +14,9 @@
 raw/                不可变原始资料
 raw/assets/         图片和附件
 raw/derived/        OCR、转录、文本提取等派生内容
+raw/documents/pdf/  PDF 原件及捕获版本
 .inbox/crawler/     crawler 暂存在途来源包
+.inbox/pdf/         本地 PDF 导入暂存区
 .compile-queue/     待 LLM 编译的来源任务
 wiki/index.md       内容目录
 wiki/log.md         追加式操作日志
@@ -63,6 +65,10 @@ source_type: article
 source_url: "https://example.com/source"
 published: "YYYY-MM-DD"
 retrieved: "YYYY-MM-DD"
+extraction_status: success
+structure_status: structured
+extraction_backend: pymupdf
+pdf_page_count: 320
 ```
 
 要求：
@@ -75,12 +81,18 @@ retrieved: "YYYY-MM-DD"
 - `contested` 页面必须包含“争议与冲突”部分。
 - `stale` 页面必须说明过时风险和被取代范围。
 - 原始文件不得改写；派生文本放入 `raw/derived/<source-slug>/`，不能替代原件。
+- PDF 原件放入 `raw/documents/pdf/<source-key>/<capture-id>/document.pdf`；重新提取时
+  在 `raw/derived/<source-key>/<capture-id>/extractions/` 下创建新版本，不覆盖旧结果。
 
 ## 多格式资料
 
 - Markdown 和纯文本：直接读取，保留标题、表格、脚注和代码结构。
 - 网页：用户明确要求时保存快照，记录原始 URL、最终 URL、标题和获取日期。
-- PDF：优先文本层；扫描件使用 OCR，并保留页码边界。
+- PDF：第一版只处理带文本层的单栏书籍、教材和报告，不执行 OCR。后端按
+  `PyMuPDF → Poppler → pypdf` 降级，结构状态为 `structured`、`degraded` 或
+  `text_only`；整份无文本层标记 `no_text_layer`，混合扫描页标记 `partial`。加密文件
+  只识别、不解密。引用写 `p. 印刷页码（PDF p. 物理页码）`；无印刷页码时写
+  `PDF p. 物理页码`。
 - 图片：放入 `raw/assets/` 后单独查看；OCR、图表读数和视觉推断标明不确定性。
 - 视频：优先使用字幕或文字稿，引用必须带时间戳；未查看的画面不能声称已理解。
 - 内置 crawler 来源：视频原件必须保存在 `raw/videos/`，转录保存在 `raw/derived/`；微信来源同时维护公众号发布者实体和文章作者实体。
@@ -94,6 +106,8 @@ retrieved: "YYYY-MM-DD"
 1. 读取本文件、`wiki/index.md`、`wiki/log.md` 最近条目和相关页面。
 2. 确认来源位于 `raw/`；外部资料先建立不可变副本并记录 URL、路径和获取日期。
 3. 按资料格式提取内容；派生文本写入 `raw/derived/`，并在来源页记录 `source_path`、可用的 `derived_path` 和提取局限。
+   PDF 书籍/教材使用 `scripts/import_pdf.py`。默认全文搜索只索引 extraction 的
+   `content.md`，需要逐章或逐页核对时给 `search_wiki.py` 增加 `--include-fragments`。
 4. 提取摘要、实体、概念、主题、矛盾、引用位置和来源局限。
 5. 创建或更新来源页。
 6. 更新受影响实体页、概念页、主题页和必要的 synthesis 页。

@@ -10,6 +10,7 @@ target-project/
 ├── raw/                      # 不可变原始资料
 │   ├── assets/               # 图片、附件和本地资源
 │   ├── derived/              # OCR、转录、文本提取等派生内容
+│   ├── documents/pdf/        # PDF 原件及捕获版本
 │   └── <source files>
 └── wiki/                     # LLM 维护的 Markdown 知识层
     ├── index.md              # 内容目录
@@ -29,6 +30,9 @@ target-project/
 - 可以新增本地副本、网页快照、PDF、图片、音视频、Office 文档和数据文件。
 - 新增外部资料时，在来源页记录原始 URL、作者、发布日期和获取日期。
 - 文本提取、OCR、字幕和转录放入 `raw/derived/<source-slug>/`；派生内容不能替代原件，也不覆盖旧版本。
+- PDF 原件放入 `raw/documents/pdf/<source-key>/<capture-id>/document.pdf`；提取结果放入
+  `raw/derived/<source-key>/<capture-id>/extractions/`。同一 PDF 的重新提取创建新目录，
+  由 `latest.json` 指向当前版本。
 
 ### `wiki/`
 
@@ -104,6 +108,10 @@ confidence: medium
 | `source_url` | 原始网页或外部来源 URL |
 | `published` | 原始资料发布日期 |
 | `retrieved` | 本地快照或获取日期 |
+| `extraction_status` | PDF：`success`、`partial`、`no_text_layer`、`encrypted` 或 `failed` |
+| `structure_status` | PDF：`structured`、`degraded` 或 `text_only` |
+| `extraction_backend` | PDF 实际使用的后端：`pymupdf`、`poppler` 或 `pypdf` |
+| `pdf_page_count` | PDF 物理页数 |
 
 ### 状态含义
 
@@ -159,7 +167,7 @@ retrieved: "2026-12-12"
 |---|---|
 | Markdown/文本 | 标题、章节或段落 |
 | 网页 | 标题、章节锚点或引用段落 |
-| PDF | 页码、章节、图表编号 |
+| PDF | `p. 印刷页码（PDF p. 物理页码）`、章节、图表编号 |
 | 图片 | 图号、区域、坐标或 OCR 行号 |
 | 视频 | `HH:MM:SS` 时间戳和章节 |
 | Word | 标题、章节或稳定页码 |
@@ -266,6 +274,9 @@ LLM Wiki 将知识维护成本从查询时转移到增量编译阶段
 - 小规模：先读 index，再读相关页面。
 - 中规模：使用 `scripts/search_wiki.py` 或 `rg`。
 - 大规模：先评估现有搜索是否足够，再引入外部工具；不要让索引基础设施成为初始化前置条件。
+- PDF extraction 默认只索引 `latest.json` 指向的当前 `content.md`，跳过历史 extraction、
+  源目录 metadata/bundle、manifest/structure 以及被 `content.md` 覆盖的
+  `chapters/`、`pages/`、`tables/`；显式使用 `--include-fragments` 才搜索当前版本片段。
 
 ## 11. Obsidian 兼容
 

@@ -54,6 +54,27 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 5. 更新 `wiki/index.md`、`wiki/log.md`，然后运行 lint。
 6. 汇报新增/修改页面、关键结论、冲突和待补资料。
 
+#### PDF 书籍与教材
+
+当用户要把本地 PDF 书籍、教材或报告加入 Wiki 时，优先使用确定性导入器：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py --doctor
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root '<target-root>' \
+  --title '教材标题' \
+  --author '作者' \
+  '/path/to/book.pdf'
+```
+
+- 第一版只支持带文本层的单栏书籍/教材，不执行 OCR。整份无文本层时记录 `no_text_layer`，混合扫描页时记录 `partial`，不要猜测缺失正文。
+- 后端按 `PyMuPDF → Poppler → pypdf` 自动降级，结构状态分别为 `structured`、`degraded`、`text_only`。PyMuPDF 采用 AGPL，本项目已接受该许可。
+- 原件保存到 `raw/documents/pdf/`，提取结果保存到 `raw/derived/<source-key>/<capture-id>/extractions/`。重新提取时使用 `--reextract` 新建版本，不覆盖旧结果。
+- 加密 PDF 只识别、不解密；依赖安装在 `scripts/pdf/requirements.txt`，使用 `python3 -m pip install -r <skill-dir>/scripts/pdf/requirements.txt`。
+- 批量目录会递归收集 PDF。多个输入不得统一指定 `--title`、`--author` 或 `--published`，应逐个导入需要覆盖元数据的文件。
+- 只检查或提取而不创建来源页和编译任务时使用 `--extract-only`。
+- PDF 引用写成 `p. 印刷页码（PDF p. 物理页码）`；没有可靠印刷页码时写 `PDF p. 物理页码`。默认搜索只读 `latest.json` 指向的当前 extraction 的 `content.md`，不搜索历史提取或 manifest/structure；`--include-fragments` 才搜索当前版本的章节、页面和表格。
+
 #### 内置 crawler 来源包
 
 当用户要求把微信公众号文章、抖音、视频号或 YouTube 内容直接下载到知识库时：
@@ -93,6 +114,10 @@ python3 <skill-dir>/scripts/compile_queue.py --root '<target-root>' \
 ```bash
 python3 <skill-dir>/scripts/search_wiki.py --root <target-root> --scope wiki "查询词"
 ```
+
+搜索 `raw/` 时，默认只索引每个 PDF extraction 的 `content.md`，不重复索引其
+`chapters/`、`pages/` 和 `tables/`。需要检查这些片段时增加
+`--include-fragments`。
 
 2. 读取相关 Wiki 页面；对关键事实或高风险结论，继续核对来源页和 `raw/` 中的原始位置。
 3. 用 Wiki 页面中的证据综合回答，并给出可点击的来源链接与必要的定位（章节、页码、时间戳）。

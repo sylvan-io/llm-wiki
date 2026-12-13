@@ -22,7 +22,9 @@ TEXT_SUFFIXES = {
 
 RUNTIME_DIRS = (
     ".inbox/crawler",
+    ".inbox/pdf",
     ".compile-queue",
+    "raw/documents/pdf",
 )
 
 

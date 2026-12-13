@@ -201,6 +201,20 @@ class ImportSourceTests(unittest.TestCase):
         lint = run_script("lint_wiki.py", "--root", str(self.root), "--strict")
         self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
 
+    def test_text_output_mode_reports_results_without_json(self) -> None:
+        write_article_bundle(self.inbox)
+        result = run_script(
+            "import_source.py",
+            "--root",
+            str(self.root),
+            "--bundle-root",
+            str(self.inbox),
+            "--move",
+            "--no-transcribe",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("[imported] wechat-article-abc123", result.stdout)
+
     def test_duplicate_content_hash_is_skipped(self) -> None:
         write_article_bundle(self.inbox)
         first = run_script(

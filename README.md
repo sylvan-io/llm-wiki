@@ -28,9 +28,11 @@
 ├── scripts/
 │   ├── init_wiki.py
 │   ├── import_source.py
+│   ├── import_pdf.py
 │   ├── compile_queue.py
 │   ├── crawl.py
 │   ├── crawler/
+│   ├── pdf/
 │   ├── search_wiki.py
 │   └── lint_wiki.py
 ├── tests/
@@ -87,6 +89,7 @@ AGENTS.md
 raw/
 raw/assets/
 raw/derived/
+raw/documents/pdf/
 wiki/index.md
 wiki/log.md
 wiki/sources/
@@ -95,6 +98,7 @@ wiki/concepts/
 wiki/topics/
 wiki/syntheses/
 .inbox/crawler/
+.inbox/pdf/
 .compile-queue/
 ```
 
@@ -105,6 +109,63 @@ Use $llm-wiki to ingest raw/articles/example.md into the wiki.
 ```
 
 默认先给出变更计划，确认后更新来源页、实体/概念/主题页、index 和 log。
+
+### 导入本地 PDF 书籍或教材
+
+PDF 导入面向带文本层的单栏书籍、教材和报告，不执行 OCR。先用 `--doctor`
+检查当前解释器可用的提取后端：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py --doctor
+```
+
+需要结构化表格提取时安装 PDF 依赖；未安装 PyMuPDF 时会自动降级到 Poppler，
+再降级到 pypdf：
+
+```bash
+python3 -m pip install -r <skill-dir>/scripts/pdf/requirements.txt
+```
+
+导入单个 PDF：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root /path/to/knowledge \
+  --title "教材标题" \
+  --author "作者" \
+  /path/to/book.pdf
+```
+
+目录会递归收集 `.pdf`。批量导入时不得为整批指定 `--title`、`--author` 或
+`--published`，标题和作者优先来自每个 PDF 的元数据：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root /path/to/knowledge \
+  /path/to/books/
+```
+
+只执行原件入库和文本提取，不生成来源页与编译任务：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root /path/to/knowledge \
+  --extract-only \
+  /path/to/book.pdf
+```
+
+默认按 `PyMuPDF → Poppler → pypdf` 选择后端，并把结构能力标记为
+`structured`、`degraded` 或 `text_only`。`--timeout` 只约束外部 Poppler 子进程；
+PyMuPDF 和 pypdf 在当前进程内提取。原件保存到
+`raw/documents/pdf/<source-key>/<capture-id>/document.pdf`，派生结果保存到
+`raw/derived/<source-key>/<capture-id>/extractions/`。重新提取使用
+`--reextract` 创建新版本，不覆盖历史结果；加密 PDF 只识别、不解密，整份无文本层
+时标记为 `no_text_layer`。PyMuPDF 的 AGPL 许可已确认可用于本项目。
+
+PDF 引用统一使用 `p. 印刷页码（PDF p. 物理页码）`。默认全文搜索只索引 `latest.json`
+指向的当前 extraction 中的 `content.md`，跳过历史提取、manifest/structure 和由它覆盖的
+`chapters/`、`pages/`、`tables/`；需要搜索当前版本的这些片段时增加
+`--include-fragments`。
 
 ### 使用内置 crawler 直接入库
 
@@ -205,6 +266,7 @@ Agent 会读取 `wiki/index.md`、检索相关页面、核对来源页和 `raw/`
 
 ```bash
 python3 <skill-dir>/scripts/search_wiki.py --root . --scope wiki "查询词"
+python3 <skill-dir>/scripts/search_wiki.py --root . --scope raw --include-fragments "查询词"
 ```
 
 查询默认只返回带来源的回答；只有用户明确要求时才归档到 `wiki/syntheses/`。
@@ -248,4 +310,6 @@ python3 -m unittest discover -s tests -v
 python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" .
 ```
 
-Wiki 基础脚本只使用 Python 标准库；内置 crawler 使用 `scripts/crawler/requirements.txt` 中的可选依赖。建议使用 Python 3.9 或更高版本。
+Wiki 基础脚本使用 Python 标准库；PDF 结构化提取使用
+`scripts/pdf/requirements.txt`，内置 crawler 使用
+`scripts/crawler/requirements.txt` 中的可选依赖。建议使用 Python 3.10 或更高版本。

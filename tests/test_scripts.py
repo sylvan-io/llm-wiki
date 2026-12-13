@@ -216,6 +216,114 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(payload["errors"], 0)
         self.assertGreaterEqual(payload["warnings"], 2)
 
+    def test_initialize_creates_pdf_runtime_dirs(self) -> None:
+        self.assertTrue((self.root / "raw/documents/pdf").is_dir())
+        self.assertTrue((self.root / ".inbox/pdf").is_dir())
+
+    def test_search_skips_duplicate_pdf_fragments_by_default(self) -> None:
+        extraction = self.root / "raw/derived/local-pdf-book/capture/extractions/run"
+        (extraction / "chapters").mkdir(parents=True)
+        (extraction / "pages").mkdir(parents=True)
+        (extraction / "tables").mkdir(parents=True)
+        (extraction / "content.md").write_text(
+            "<!-- pdf-page: 1 -->\n唯一正文关键词。\n", encoding="utf-8"
+        )
+        (extraction / "chapters/0001.md").write_text(
+            "唯一正文关键词。\n", encoding="utf-8"
+        )
+        (extraction / "pages/0001.txt").write_text(
+            "唯一正文关键词。\n", encoding="utf-8"
+        )
+        (extraction / "tables/p0001-t01.md").write_text(
+            "唯一正文关键词。\n", encoding="utf-8"
+        )
+
+        default = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "唯一正文关键词",
+        )
+        self.assertEqual(default.returncode, 0, default.stdout + default.stderr)
+        paths = {item["path"] for item in json.loads(default.stdout)["matches"]}
+        self.assertEqual(paths, {extraction.joinpath("content.md").relative_to(self.root).as_posix()})
+
+        expanded = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "--include-fragments", "唯一正文关键词",
+        )
+        self.assertEqual(expanded.returncode, 0, expanded.stdout + expanded.stderr)
+        fragment_paths = {item["path"] for item in json.loads(expanded.stdout)["matches"]}
+        self.assertIn(extraction.joinpath("chapters/0001.md").relative_to(self.root).as_posix(), fragment_paths)
+        self.assertIn(extraction.joinpath("pages/0001.txt").relative_to(self.root).as_posix(), fragment_paths)
+
+    def test_search_uses_only_latest_pdf_extraction_version(self) -> None:
+        capture = self.root / "raw/derived/local-pdf-book/capture"
+        old = capture / "extractions/poppler-1-old"
+        current = capture / "extractions/pymupdf-1-current"
+        (current / "chapters").mkdir(parents=True)
+        old.mkdir(parents=True)
+        (old / "content.md").write_text("历史版本专属词。\n", encoding="utf-8")
+        (old / "manifest.json").write_text(
+            '{"warnings":["元数据专属词"]}\n', encoding="utf-8"
+        )
+        (current / "content.md").write_text("当前版本正文。\n", encoding="utf-8")
+        (current / "chapters/0001.md").write_text("当前章节片段。\n", encoding="utf-8")
+        (current / "manifest.json").write_text(
+            '{"warnings":["元数据专属词"]}\n', encoding="utf-8"
+        )
+        (capture / "latest.json").write_text(
+            json.dumps({"extraction_path": "extractions/pymupdf-1-current"}) + "\n",
+            encoding="utf-8",
+        )
+
+        historical = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "历史版本专属词",
+        )
+        self.assertEqual(historical.returncode, 0, historical.stdout + historical.stderr)
+        self.assertEqual(json.loads(historical.stdout)["matches"], [])
+
+        metadata = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "元数据专属词",
+        )
+        self.assertEqual(metadata.returncode, 0, metadata.stdout + metadata.stderr)
+        self.assertEqual(json.loads(metadata.stdout)["matches"], [])
+
+        current_result = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "当前版本正文",
+        )
+        self.assertEqual(current_result.returncode, 0, current_result.stdout + current_result.stderr)
+        paths = {item["path"] for item in json.loads(current_result.stdout)["matches"]}
+        self.assertEqual(paths, {(current / "content.md").relative_to(self.root).as_posix()})
+
+        fragments = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "--include-fragments", "当前章节片段",
+        )
+        self.assertEqual(fragments.returncode, 0, fragments.stdout + fragments.stderr)
+        fragment_paths = {item["path"] for item in json.loads(fragments.stdout)["matches"]}
+        self.assertEqual(fragment_paths, {(current / "chapters/0001.md").relative_to(self.root).as_posix()})
+
+    def test_search_skips_pdf_source_metadata_by_default(self) -> None:
+        capture = self.root / "raw/documents/pdf/local-pdf-book/capture"
+        capture.mkdir(parents=True)
+        (capture / "metadata.json").write_text(
+            '{"warnings":["原始元数据专属词"]}\n', encoding="utf-8"
+        )
+        (capture / "bundle.json").write_text(
+            '{"warnings":["原始元数据专属词"]}\n', encoding="utf-8"
+        )
+        other = self.root / "raw/notes/other.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("普通正文，不含目标词。\n", encoding="utf-8")
+        result = run_script(
+            "search_wiki.py", "--root", str(self.root), "--scope", "raw", "--json",
+            "原始元数据专属词",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["matches"], [])
+
     def test_lint_rejects_missing_derived_path(self) -> None:
         source = self.root / "raw/report.pdf"
         source.write_bytes(b"%PDF-placeholder")

@@ -21,7 +21,7 @@ def _as_text(value: Any) -> str:
 
 def _content_type(metadata: dict[str, Any]) -> str:
     explicit = _as_text(metadata.get("content_type"))
-    if explicit in {"article", "video", "note"}:
+    if explicit in {"article", "video", "note", "pdf"}:
         return explicit
     if isinstance(metadata.get("article"), dict):
         return "article"
@@ -29,6 +29,8 @@ def _content_type(metadata: dict[str, Any]) -> str:
         return "note"
     if isinstance(metadata.get("video"), dict):
         return "video"
+    if isinstance(metadata.get("pdf"), dict):
+        return "pdf"
     raise CrawlerError("metadata.json 缺少可识别的内容类型")
 
 
@@ -44,12 +46,16 @@ def _primary_path(content_type: str) -> str:
         "article": "article.md",
         "note": "note.md",
         "video": "video.mp4",
+        "pdf": "document.pdf",
     }[content_type]
 
 
 def _source_key(platform: str, content_type: str, external_id: str) -> str:
     platform_part = slugify_component(platform, fallback="source", max_length=24)
-    identity = slugify_component(external_id, fallback="unknown", max_length=64)
+    identity_length = 16 if content_type == "pdf" else 64
+    identity = slugify_component(
+        external_id, fallback="unknown", max_length=identity_length
+    )
     return f"{platform_part}-{content_type}-{identity}"
 
 

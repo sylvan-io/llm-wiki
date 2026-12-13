@@ -15,6 +15,7 @@
 ```text
 raw/
 ├── articles/example.pdf
+├── documents/pdf/example/document.pdf
 ├── assets/figure-01.png
 ├── videos/interview.mp4
 ├── office/report.docx
@@ -42,12 +43,48 @@ raw/
 
 ## 4. PDF
 
-- 优先提取文本层；可用的工具包括 `pdftotext -layout`、PyMuPDF 等，按环境实际安装情况选择。
-- 在派生 Markdown 中保留页码边界，例如 `<!-- page: 12 -->`，以便引用 `p. 12`。
-- 保留章节标题、表格、图注和脚注；复杂表格可转成 Markdown 表格或在派生文本中明确标注“表格结构未能可靠提取”。
-- 扫描版 PDF 需要 OCR；将 OCR 标注为机器提取，并抽样核对标题、数字、专有名词和关键引文。
-- 图表、公式和扫描页可渲染为图片放入派生目录，再单独查看；不要把看不清的内容猜测成事实。
-- 来源页至少记录 PDF 标题、作者、年份、页数和提取方式（文本层或 OCR）。
+第一版 PDF 导入面向带文本层的单栏书籍、教材和报告。扫描版 PDF 不执行 OCR：
+整份没有文本层时标记 `no_text_layer`；部分页面无文本层时标记 `partial`，并保留
+失败页列表。不要把扫描页或无法识别的内容猜测成正文。
+
+- 使用确定性入口：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py --doctor
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root <target-root> \
+  --title "教材标题" \
+  --author "作者" \
+  /path/to/book.pdf
+```
+
+- 依赖位于 `scripts/pdf/requirements.txt`，安装命令为
+  `python3 -m pip install -r scripts/pdf/requirements.txt`。PyMuPDF 使用 AGPL 许可，
+  本项目已接受该许可。
+- 后端按 `PyMuPDF → Poppler → pypdf` 自动降级。结构状态分别为：
+  - `structured`：成功使用 PyMuPDF，书签或可靠标题特征可用。
+  - `degraded`：使用 Poppler，文本可用但标题、表格和版面结构有限。
+  - `text_only`：使用 pypdf，只保证文本和物理页码。
+- 原件保存在 `raw/documents/pdf/<source-key>/<capture-id>/document.pdf`。提取结果
+  保存在 `raw/derived/<source-key>/<capture-id>/extractions/<backend-version-fingerprint>/`，
+  包括 `content.md`、`structure.json`、章节、逐页文本和已提取表格。
+- `latest.json` 指向当前采用的 extraction。使用 `--reextract` 或更换后端时创建新版本，
+  不覆盖旧 extraction。
+- `bundle.json` 保持来源身份和原始文件契约；派生结果以 extraction 的 `manifest.json`、
+  `structure.json` 和 `latest.json` 为准，后续重提取不重写原始 bundle。
+- 保留章节层级、表格、图注和脚注；成功检测到的表格标记为 `extracted` 或 `partial`，
+  无法可靠恢复时保留原布局并标注缺口，不伪造表格结构。
+- 每页记录 PDF 物理页码；只有 PDF 提供可靠 PageLabels 时才写印刷页码，例如
+  `<!-- pdf-page: 50; printed-page: 32 -->`。Poppler 或无 PageLabels 的 PDF 只写
+  `<!-- pdf-page: 50 -->`。引用格式统一为
+  `p. 印刷页码（PDF p. 物理页码）`；没有可靠印刷页码时只写 `PDF p. 物理页码`。
+- 加密 PDF 只识别、不解密，保留原件并记录 `encrypted`；文件损坏记录 `failed`。
+- 默认全文搜索只索引 `latest.json` 指向的当前 extraction 的 `content.md`，跳过历史
+  extraction、manifest/structure 以及被 `content.md` 覆盖的 `chapters/`、`pages/`
+  和 `tables/`。需要搜索当前版本片段时给 `search_wiki.py` 增加
+  `--include-fragments`。
+- 来源页至少记录 PDF 标题、作者、年份、页数、提取后端、`extraction_status`、
+  `structure_status` 和主要派生入口。
 
 ## 5. 图片
 

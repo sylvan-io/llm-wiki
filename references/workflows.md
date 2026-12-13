@@ -39,6 +39,9 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 6. 运行 lint。
 7. 汇报结构。不要自动创建示例知识页。
 
+初始化会创建 `.inbox/pdf/` 和 `raw/documents/pdf/`，供本地 PDF 导入使用。这两个目录
+属于可选运行目录；已有 Wiki 缺少它们时 lint 不应失败，首次运行 PDF 导入器时会按需创建。
+
 ### 已有项目初始化注意
 
 - 已有 `raw/`：保留内容，只新增 Wiki 层。
@@ -84,6 +87,41 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 5. 更新 index/log，并把任务写入 `.compile-queue/`。
 
 随后 Agent 使用 `scripts/compile_queue.py --next --json` 领取任务，完成来源摘要和引用后使用 `--complete` 标记完成。转录失败时仍保留视频和元数据，不根据未转录视频编造内容。
+
+### 本地 PDF 书籍与教材
+
+当来源是带文本层的单栏书籍、教材或报告时，先检查后端：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py --doctor
+```
+
+再通过确定性入口完成原件入库、提取、来源页和编译任务：
+
+```bash
+python3 <skill-dir>/scripts/import_pdf.py \
+  --root <target-root> \
+  --title "教材标题" \
+  --author "作者" \
+  /path/to/book.pdf
+```
+
+批量目录会递归收集 `.pdf`；多个输入不得使用统一的 `--title`、`--author` 或
+`--published`，需要覆盖元数据时逐个导入。仅检查提取质量、不生成来源页和队列时使用
+`--extract-only`。
+
+PDF 第一版不执行 OCR。整份无文本层标记 `no_text_layer`，混合扫描页标记 `partial`；
+加密文件标记 `encrypted` 且不解密。后端按 `PyMuPDF → Poppler → pypdf` 降级，结构状态
+依次为 `structured`、`degraded`、`text_only`。PyMuPDF 的 AGPL 许可已确认接受，依赖安装：
+
+```bash
+python3 -m pip install -r <skill-dir>/scripts/pdf/requirements.txt
+```
+
+原件写入 `raw/documents/pdf/`，派生结果写入
+`raw/derived/<source-key>/<capture-id>/extractions/`。`--reextract` 创建新版本，不覆盖
+历史 extraction。章节文件始终生成；表格和图注只是尽力恢复，不能可靠恢复时保留缺口。
+引用使用 `p. 印刷页码（PDF p. 物理页码）`，无印刷页码时使用 `PDF p. 物理页码`。
 
 ### 分析内容
 
@@ -150,6 +188,10 @@ python3 <skill-dir>/scripts/init_wiki.py --root <target-root> --title "知识库
 ```bash
 python3 <skill-dir>/scripts/search_wiki.py --root <target-root> --scope wiki "关键词"
 ```
+
+在 `raw/` 中搜索 PDF 时，默认只读 `latest.json` 指向的当前 extraction 的 `content.md`，
+不搜索历史 extraction、manifest/structure，也不重复读取当前版本的 `chapters/`、`pages/`
+和 `tables/`。需要逐页或逐章核对当前版本时增加 `--include-fragments`。
 
 4. 对关键事实、数字、引用和高风险结论，读取来源页并核对 `raw/`。
 5. 如果 Wiki 没有覆盖问题，检查 `raw/` 是否存在尚未 ingest 的相关资料。
@@ -240,7 +282,8 @@ python3 <skill-dir>/scripts/lint_wiki.py --root <target-root> --strict
 
 - Markdown 和纯文本可直接读取；其他编码或提取结果放入 `raw/derived/`。
 - 网页在用户明确要求时保存快照，并记录原始 URL、最终 URL、标题和获取日期。
-- PDF 优先使用文本层；扫描版需要 OCR，并保留页码边界。
+- PDF 第一版只使用文本层，不执行 OCR；书籍/教材优先使用 `import_pdf.py`，保留章节、
+  物理/印刷页码、表格和图注状态。扫描页记录缺口，不猜测内容。
 - 图片放入 `raw/assets/` 后单独查看；OCR 和图表读数标明机器提取与不确定性。
 - 视频优先使用字幕、文字稿或用户提供的转录，引用必须带时间戳。
 - Word、Excel 和 PowerPoint 保留章节、工作表/单元格或幻灯片编号；不执行宏或嵌入代码。
