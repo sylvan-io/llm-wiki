@@ -161,7 +161,47 @@ python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
   --asr-executable ~/.local/bin/faster-whisper
 ```
 
+### 在 AI 会话中调用
+
+Query、Lint 和 Ingest 都可以直接通过自然语言调用，不需要用户自己执行 Python 脚本。Skill 会根据任务读取 `AGENTS.md`、Wiki 页面和 `raw/`，脚本只是它使用的确定性辅助工具。
+
+例如：
+
+```text
+使用 $llm-wiki 在 /path/to/knowledge 中回答：
+这个知识库目前如何理解“Agent 的记忆机制”？
+请引用相关来源，并给出来源页和必要的时间戳或章节定位。
+```
+
+```text
+使用 $llm-wiki 检查 /path/to/knowledge 的健康状态。
+先只报告结构、链接、孤立页面、冲突和证据缺口，不要修改。
+```
+
+```text
+使用 $llm-wiki 修复 /path/to/knowledge 中确定性的 lint 问题，
+然后重新运行 lint，并告诉我修改了哪些页面。
+```
+
+```text
+使用 $llm-wiki 把 <url> 下载到 /path/to/knowledge，
+完成原始资料入库、视频转录、来源页和作者实体页生成。
+```
+
+Agent 内部可能调用 `search_wiki.py`、`lint_wiki.py` 或内置 crawler，但这些属于实现细节；用户只需要描述目标。
+
 ### Query
+
+AI 会话调用：
+
+```text
+使用 $llm-wiki 查询：<问题>。请给出带来源的回答，
+区分 Wiki 已有结论、本次推理和资料缺口。
+```
+
+Agent 会读取 `wiki/index.md`、检索相关页面、核对来源页和 `raw/`，再组织回答。
+
+需要手动执行全文搜索时：
 
 ```bash
 python3 <skill-dir>/scripts/search_wiki.py --root . --scope wiki "查询词"
@@ -170,6 +210,24 @@ python3 <skill-dir>/scripts/search_wiki.py --root . --scope wiki "查询词"
 查询默认只返回带来源的回答；只有用户明确要求时才归档到 `wiki/syntheses/`。
 
 ### Lint
+
+AI 会话调用：
+
+```text
+使用 $llm-wiki 检查 /path/to/knowledge，先只报告问题。
+```
+
+```text
+使用 $llm-wiki 修复确定性的结构、frontmatter 和链接问题，
+修复后重跑 lint；语义冲突先列计划，不要直接改写结论。
+```
+
+Agent 会同时检查：
+
+- frontmatter、链接、索引覆盖、孤立页面和 log 格式。
+- 重复概念、矛盾、过时结论、证据缺口和薄弱交叉引用。
+
+需要手动运行确定性检查时：
 
 ```bash
 python3 <skill-dir>/scripts/lint_wiki.py --root .
