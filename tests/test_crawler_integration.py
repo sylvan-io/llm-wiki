@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,8 @@ from argparse import Namespace
 from pathlib import Path
 
 from scripts.crawler.cli import _finish_run, _prepare_wiki, build_parser
-from scripts.crawler.models import CrawlItemResult, CrawlStatus, CrawlSummary
+from scripts.crawler.models import CrawlItemResult, CrawlStatus, CrawlSummary, VideoRef
+from scripts.crawler.platforms.youtube import YoutubeMediaDownloader
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = SKILL_ROOT / "scripts"
@@ -87,6 +89,7 @@ class CrawlerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(args.wiki_root, self.root)
         self.assertEqual(args.asr_model, "base")
+        self.assertEqual(args.asr_executable, "faster-whisper")
         self.assertFalse(hasattr(args, "llm_wiki_script"))
 
     def test_wiki_run_uses_crawler_inbox(self) -> None:
@@ -126,6 +129,44 @@ class CrawlerIntegrationTests(unittest.TestCase):
         self.assertTrue((self.root / "wiki/sources/wechat-article-abc123.md").is_file())
         self.assertEqual(len(list((self.root / "wiki/entities").glob("*.md"))), 2)
         self.assertEqual(len(list((self.root / ".compile-queue").glob("*.json"))), 1)
+
+    def test_youtube_downloader_fetches_subtitles_best_effort(self) -> None:
+        fake_bin = Path(self.tempdir.name) / "fake-bin"
+        fake_bin.mkdir()
+        fake_ytdlp = fake_bin / "yt-dlp"
+        fake_ytdlp.write_text(
+            "#!/bin/sh\n"
+            "out=''\n"
+            "skip=0\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  if [ \"$1\" = '--paths' ]; then shift; out=\"$1\"; fi\n"
+            "  if [ \"$1\" = '--skip-download' ]; then skip=1; fi\n"
+            "  shift\n"
+            "done\n"
+            "if [ \"$skip\" = 1 ]; then\n"
+            "  printf '1\\n00:00:01,000 --> 00:00:02,000\\n字幕。\\n' "
+            "> \"$out/video123.zh.srt\"\n"
+            "else\n"
+            "  printf 'video' > \"$out/video123.mp4\"\n"
+            "  printf '%s\\n' \"$out/video123.mp4\"\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_ytdlp, 0o755)
+        destination = Path(self.tempdir.name) / "download"
+        downloader = YoutubeMediaDownloader(
+            yt_dlp_path=str(fake_ytdlp),
+            ffmpeg_path="ffmpeg",
+        )
+        video = VideoRef(
+            external_id="video123",
+            title="示例视频",
+            url="https://www.youtube.com/watch?v=video123",
+            canonical_url="https://www.youtube.com/watch?v=video123",
+        )
+        downloaded = downloader.download(video, destination)
+        self.assertEqual(downloaded.name, "video123.mp4")
+        self.assertTrue((destination / "video123.zh.srt").is_file())
 
 
 if __name__ == "__main__":

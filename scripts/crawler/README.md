@@ -8,7 +8,7 @@
 python3 -m pip install -r scripts/crawler/requirements.txt
 ```
 
-还需要系统安装 Google Chrome、`yt-dlp`、`ffmpeg` 和 `ffprobe`。视频自动转录需要 `faster-whisper`。
+还需要系统安装 Google Chrome、`yt-dlp`、`ffmpeg` 和 `ffprobe`。YouTube/抖音下载会尝试保存官方字幕和自动字幕；没有可用字幕时，importer 会检查内嵌字幕轨道，再自动查找 `faster-whisper`、`whisper-ctranslate2`、`whisper` 或 `mlx_whisper`。可用 `--asr-executable <path>` 显式指定 ASR 命令。
 
 ## 运行
 

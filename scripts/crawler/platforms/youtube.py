@@ -216,6 +216,7 @@ class YoutubeMediaDownloader:
         yt_dlp_path: str = "yt-dlp",
         ffmpeg_path: str = "ffmpeg",
         format_selector: str = "bv*+ba/b",
+        subtitle_languages: str = "zh.*,en.*",
         timeout: float = 900.0,
         max_bytes: int = 4 * 1024 * 1024 * 1024,
     ) -> None:
@@ -224,6 +225,7 @@ class YoutubeMediaDownloader:
         resolved_ffmpeg = shutil.which(ffmpeg_path) if ffmpeg_path else None
         self.ffmpeg_path = resolved_ffmpeg or ffmpeg_path
         self.format_selector = format_selector
+        self.subtitle_languages = subtitle_languages
         self.timeout = timeout
         self.max_bytes = max_bytes
 
@@ -286,7 +288,10 @@ class YoutubeMediaDownloader:
         output_path: Path | None = None
         for line in reversed((result.stdout or "").splitlines()):
             candidate = Path(line.strip().strip('"'))
-            if candidate.is_file():
+            if (
+                candidate.is_file()
+                and candidate.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
+            ):
                 output_path = candidate
                 break
         if output_path is None:
@@ -312,4 +317,40 @@ class YoutubeMediaDownloader:
             raise CrawlerError(
                 f"YouTube 视频超过大小限制 ({size} > {self.max_bytes} bytes)"
             )
+        self.download_subtitles(video, destination)
         return output_path
+
+    def download_subtitles(self, video: VideoRef, destination: Path) -> None:
+        """Best-effort subtitle fetch; missing captions must never fail the video."""
+
+        command = [
+            *self._ytdlp_command,
+            "--skip-download",
+            "--ignore-errors",
+            "--no-playlist",
+            "--no-warnings",
+            "--no-cache-dir",
+            "--socket-timeout",
+            "30",
+            "--retries",
+            "1",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            self.subtitle_languages,
+            "--sub-format",
+            "srt/vtt/best",
+            "--convert-subs",
+            "srt",
+            "--ffmpeg-location",
+            self.ffmpeg_path,
+            "--paths",
+            str(destination),
+            "--output",
+            "%(id)s.%(ext)s",
+            video.url,
+        ]
+        try:
+            self._run(command)
+        except CrawlerError:
+            return

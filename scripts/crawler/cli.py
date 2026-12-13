@@ -92,6 +92,13 @@ def _add_wiki_options(parser: argparse.ArgumentParser) -> None:
         help="视频转录语言，默认 zh",
     )
     parser.add_argument(
+        "--asr-executable",
+        "--faster-whisper",
+        dest="asr_executable",
+        default="faster-whisper",
+        help="转录命令行工具；默认 faster-whisper，并自动回退到 whisper/mlx_whisper",
+    )
+    parser.add_argument(
         "--no-transcribe",
         action="store_true",
         help="写入 Wiki 但跳过视频转录",
@@ -268,6 +275,7 @@ def _finish_run(
                 move=True,
                 asr_model=getattr(args, "asr_model", "base"),
                 asr_language=getattr(args, "asr_language", "zh"),
+                asr_executable=getattr(args, "asr_executable", "faster-whisper"),
                 no_transcribe=bool(getattr(args, "no_transcribe", False)),
             )
             for item in report["results"]:
@@ -278,6 +286,8 @@ def _finish_run(
                     print(f"  编译队列: {item['queue']}")
                 if item.get("error"):
                     print(f"  错误: {item['error']}")
+                if item.get("transcript_error"):
+                    print(f"  转录告警: {item['transcript_error']}")
             print(
                 "入库汇总: "
                 f"imported={report['imported']}, "

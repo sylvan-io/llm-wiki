@@ -6,18 +6,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = SKILL_ROOT / "scripts"
 
 
-def run_script(name: str, *args: str) -> subprocess.CompletedProcess[str]:
+def run_script(
+    name: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPTS / name), *args],
         text=True,
         capture_output=True,
         cwd=SKILL_ROOT,
+        env=env,
         check=False,
     )
 
@@ -188,7 +194,7 @@ class ImportSourceTests(unittest.TestCase):
         source_text = source_page.read_text(encoding="utf-8")
         self.assertIn("compile_status: done", source_text)
         self.assertIn(
-            "## [2026-12-12] compile | 示例文章",
+            f"## [{date.today().isoformat()}] compile | 示例文章",
             (self.root / "wiki" / "log.md").read_text(encoding="utf-8"),
         )
 
@@ -307,7 +313,137 @@ class ImportSourceTests(unittest.TestCase):
         self.assertIn("第一段内容。", markdown)
         source_page = (self.root / item["source_page"]).read_text(encoding="utf-8")
         self.assertIn("transcript_status: success", source_page)
+        self.assertIn("transcript_tool: faster-whisper", source_page)
         self.assertIn("derived_path:", source_page)
+
+    def test_video_uses_sidecar_subtitle_before_asr(self) -> None:
+        bundle = write_video_bundle(self.inbox)
+        (bundle / "video.zh.srt").write_text(
+            "1\n"
+            "00:00:02,000 --> 00:00:04,000\n"
+            "字幕轨道内容。\n",
+            encoding="utf-8",
+        )
+
+        result = run_script(
+            "import_source.py",
+            "--root",
+            str(self.root),
+            "--bundle-root",
+            str(self.inbox),
+            "--move",
+            "--faster-whisper",
+            "definitely-missing-asr",
+            "--json",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        item = json.loads(result.stdout)["results"][0]
+        self.assertEqual(item["transcript_status"], "success")
+        self.assertEqual(item["transcript_tool"], "sidecar-subtitle")
+        derived = self.root / item["derived_path"]
+        self.assertIn("字幕轨道内容。", derived.read_text(encoding="utf-8"))
+        source_page = (self.root / item["source_page"]).read_text(encoding="utf-8")
+        self.assertIn("transcript_tool: sidecar-subtitle", source_page)
+
+    def test_video_falls_back_to_whisper_cli(self) -> None:
+        write_video_bundle(self.inbox)
+        fake_bin = self.base / "bin"
+        fake_bin.mkdir()
+        fake_whisper = fake_bin / "whisper"
+        fake_whisper.write_text(
+            "#!/bin/sh\n"
+            "out=''\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  if [ \"$1\" = '--output_dir' ]; then shift; out=\"$1\"; fi\n"
+            "  shift\n"
+            "done\n"
+            "printf '1\\n00:00:01,000 --> 00:00:02,000\\n回退转录成功。\\n' "
+            "> \"$out/video.srt\"\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_whisper, 0o755)
+        env = dict(os.environ)
+        env["HOME"] = str(self.base / "home")
+        env["PATH"] = str(fake_bin)
+
+        result = run_script(
+            "import_source.py",
+            "--root",
+            str(self.root),
+            "--bundle-root",
+            str(self.inbox),
+            "--move",
+            "--faster-whisper",
+            "missing-faster-whisper",
+            "--json",
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        item = json.loads(result.stdout)["results"][0]
+        self.assertEqual(item["transcript_status"], "success")
+        self.assertEqual(item["transcript_tool"], "openai-whisper")
+        derived = self.root / item["derived_path"]
+        self.assertIn("回退转录成功。", derived.read_text(encoding="utf-8"))
+
+    def test_reimport_retries_a_failed_video_transcription(self) -> None:
+        write_video_bundle(self.inbox)
+        isolated_env = dict(os.environ)
+        isolated_env["HOME"] = str(self.base / "empty-home")
+        isolated_env["PATH"] = ""
+        first = run_script(
+            "import_source.py",
+            "--root",
+            str(self.root),
+            "--bundle-root",
+            str(self.inbox),
+            "--faster-whisper",
+            "missing-faster-whisper",
+            "--json",
+            env=isolated_env,
+        )
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        first_item = json.loads(first.stdout)["results"][0]
+        self.assertEqual(first_item["transcript_status"], "failed")
+
+        fake_bin = self.base / "retry-bin"
+        fake_bin.mkdir()
+        fake_whisper = fake_bin / "whisper"
+        fake_whisper.write_text(
+            "#!/bin/sh\n"
+            "out=''\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  if [ \"$1\" = '--output_dir' ]; then shift; out=\"$1\"; fi\n"
+            "  shift\n"
+            "done\n"
+            "printf '1\\n00:00:01,000 --> 00:00:03,000\\n重试成功。\\n' "
+            "> \"$out/video.srt\"\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_whisper, 0o755)
+        retry_env = dict(os.environ)
+        retry_env["HOME"] = str(self.base / "retry-home")
+        retry_env["PATH"] = str(fake_bin)
+        second = run_script(
+            "import_source.py",
+            "--root",
+            str(self.root),
+            "--bundle-root",
+            str(self.inbox),
+            "--faster-whisper",
+            "missing-faster-whisper",
+            "--json",
+            env=retry_env,
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(json.loads(second.stdout)["skipped"], 1)
+        source_page = self.root / first_item["source_page"]
+        source_text = source_page.read_text(encoding="utf-8")
+        self.assertIn("transcript_status: success", source_text)
+        self.assertIn("transcript_tool: openai-whisper", source_text)
+        derived = self.root / "raw" / "derived" / first_item["source_key"]
+        transcript_files = list(derived.rglob("transcript.md"))
+        self.assertEqual(len(transcript_files), 1)
+        self.assertIn("重试成功。", transcript_files[0].read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

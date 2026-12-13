@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import mimetypes
 import os
@@ -277,51 +278,178 @@ def normalize_timestamp(value: str) -> str:
     return value
 
 
-def srt_to_markdown(text: str) -> str:
+def _clean_subtitle_line(value: str) -> str:
+    value = html.unescape(re.sub(r"<[^>]+>", "", value))
+    return value.strip()
+
+
+def _subtitle_cues_to_markdown(text: str) -> str:
     chunks = re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip())
     sections: list[str] = []
     for chunk in chunks:
         lines = [line.strip() for line in chunk.splitlines() if line.strip()]
         if len(lines) < 2:
             continue
-        if re.fullmatch(r"\d+", lines[0]):
-            lines = lines[1:]
-        if not lines or "-->" not in lines[0]:
+        timing_index = next(
+            (index for index, line in enumerate(lines) if "-->" in line),
+            None,
+        )
+        if timing_index is None:
             continue
-        start = lines[0].split("-->", 1)[0]
-        content = "\n".join(lines[1:]).strip()
+        start = lines[timing_index].split("-->", 1)[0]
+        content = "\n".join(
+            cleaned
+            for line in lines[timing_index + 1 :]
+            if (cleaned := _clean_subtitle_line(line))
+        ).strip()
         if content:
             sections.append(f"## {normalize_timestamp(start)}\n\n{content}")
     return "\n\n".join(sections).strip() + "\n"
 
 
-def transcribe_video(
+def srt_to_markdown(text: str) -> str:
+    return _subtitle_cues_to_markdown(text)
+
+
+def vtt_to_markdown(text: str) -> str:
+    normalized = text.lstrip("\ufeff").replace("\r\n", "\n")
+    blocks = re.split(r"\n\s*\n", normalized.strip())
+    cues: list[str] = []
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if lines[0].startswith("WEBVTT"):
+            lines = lines[1:]
+        if not lines or lines[0].startswith(("NOTE", "STYLE", "REGION")):
+            continue
+        if any("-->" in line for line in lines):
+            cues.append("\n".join(lines))
+    return _subtitle_cues_to_markdown("\n\n".join(cues))
+
+
+def resolve_executable(executable: str) -> str | None:
+    """Resolve CLI tools even when the agent runtime has a minimal PATH."""
+
+    expanded = os.path.expanduser(as_text(executable))
+    if not expanded:
+        return None
+    if os.path.dirname(expanded):
+        path = Path(expanded)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+        return None
+    found = shutil.which(expanded)
+    if found:
+        return found
+    search_dirs = (
+        Path.home() / ".local" / "bin",
+        Path.home() / "anaconda3" / "bin",
+        Path.home() / "miniconda3" / "bin",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+    )
+    for directory in search_dirs:
+        candidate = directory / expanded
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _asr_executable_candidates(requested: str) -> list[str]:
+    names = [requested] if as_text(requested) else []
+    names.extend(
+        [
+            "faster-whisper",
+            "whisper-ctranslate2",
+            "whisper",
+            "mlx_whisper",
+        ]
+    )
+    if os.environ.get("LLM_WIKI_WHISPER_CPP_MODEL"):
+        names.append("whisper-cli")
+    unique: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        key = os.path.expanduser(name)
+        if key not in seen:
+            seen.add(key)
+            unique.append(name)
+    return unique
+
+
+def _asr_tool_kind(executable: str) -> str:
+    name = Path(executable).name.lower()
+    if "faster" in name or "ctranslate2" in name:
+        return "faster-whisper"
+    if "mlx" in name:
+        return "mlx-whisper"
+    if name in {"whisper", "whisper.exe"}:
+        return "openai-whisper"
+    if "whisper-cli" in name or "whisper-cpp" in name:
+        return "whisper.cpp"
+    # Custom wrappers are usually faster-whisper/whisper-ctranslate2 compatible.
+    return "faster-whisper"
+
+
+def _asr_command(
+    executable: str,
     video_path: Path,
     output_dir: Path,
     *,
-    executable: str,
     model: str,
     language: str,
-    timeout: float,
-) -> dict[str, Any]:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    meta: dict[str, Any] = {
-        "tool": "faster-whisper",
-        "model": model,
-        "language": language,
-        "status": "failed",
-        "error": None,
-        "srt": None,
-        "markdown": None,
-    }
-    resolved = shutil.which(executable) if executable else None
-    if resolved is None:
-        meta["error"] = f"未找到 faster-whisper: {executable}"
-        write_json(output_dir / "transcript.meta.json", meta)
-        return meta
-
-    command = [
-        resolved,
+) -> tuple[str, list[str]]:
+    kind = _asr_tool_kind(executable)
+    if kind == "whisper.cpp":
+        model_path = os.path.expanduser(os.environ["LLM_WIKI_WHISPER_CPP_MODEL"])
+        return kind, [
+            executable,
+            "-m",
+            model_path,
+            "-l",
+            language,
+            "-osrt",
+            "-of",
+            str(output_dir / "transcript"),
+            str(video_path),
+        ]
+    if kind == "openai-whisper":
+        return kind, [
+            executable,
+            str(video_path),
+            "--model",
+            model,
+            "--language",
+            language,
+            "--task",
+            "transcribe",
+            "--device",
+            "cpu",
+            "--output_format",
+            "srt",
+            "--output_dir",
+            str(output_dir),
+            "--verbose",
+            "False",
+        ]
+    if kind == "mlx-whisper":
+        return kind, [
+            executable,
+            str(video_path),
+            "--model",
+            model,
+            "--language",
+            language,
+            "--task",
+            "transcribe",
+            "--output_format",
+            "srt",
+            "--output_dir",
+            str(output_dir),
+        ]
+    return kind, [
+        executable,
         str(video_path),
         "--model",
         model,
@@ -346,49 +474,294 @@ def transcribe_video(
         "--local_files_only",
         "True",
     ]
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        meta["error"] = "faster-whisper 转录超时"
-        write_json(output_dir / "transcript.meta.json", meta)
-        return meta
-    except OSError as exc:
-        meta["error"] = f"无法执行 faster-whisper: {exc}"
-        write_json(output_dir / "transcript.meta.json", meta)
-        return meta
 
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        meta["error"] = detail[-2000:] or "faster-whisper 转录失败"
-        write_json(output_dir / "transcript.meta.json", meta)
-        return meta
 
-    candidates = sorted(output_dir.rglob("*.srt"), key=lambda path: path.stat().st_mtime)
-    if not candidates:
-        meta["error"] = "faster-whisper 未生成 SRT 文件"
-        write_json(output_dir / "transcript.meta.json", meta)
-        return meta
-    srt_path = output_dir / "transcript.srt"
-    if candidates[0] != srt_path:
-        os.replace(candidates[0], srt_path)
-    markdown_path = output_dir / "transcript.md"
-    markdown_path.write_text(
-        srt_to_markdown(srt_path.read_text(encoding="utf-8", errors="replace")),
-        encoding="utf-8",
+def _subtitle_candidates(video_path: Path, language: str) -> list[Path]:
+    suffixes = {".srt", ".vtt", ".ass", ".ssa"}
+    language_key = language.lower().split("-", 1)[0]
+    candidates = [
+        path
+        for path in video_path.parent.rglob("*")
+        if path.is_file() and path.suffix.lower() in suffixes
+    ]
+
+    def priority(path: Path) -> tuple[int, int, int, str]:
+        lowered = path.name.lower()
+        if language_key and language_key in lowered:
+            language_rank = 0
+        elif "zh" in lowered and language_key in {"zh", "yue"}:
+            language_rank = 1
+        elif "en" in lowered:
+            language_rank = 2
+        else:
+            language_rank = 3
+        suffix_rank = {".srt": 0, ".vtt": 1, ".ass": 2, ".ssa": 3}[path.suffix.lower()]
+        stem_rank = 0 if path.stem.startswith(video_path.stem) else 1
+        return language_rank, stem_rank, suffix_rank, lowered
+
+    return sorted(candidates, key=priority)
+
+
+def _subtitle_to_markdown(
+    path: Path,
+    output_dir: Path,
+    *,
+    ffmpeg_path: str,
+) -> str:
+    if path.suffix.lower() in {".ass", ".ssa"}:
+        ffmpeg = resolve_executable(ffmpeg_path)
+        if ffmpeg is None:
+            return ""
+        converted = output_dir / f".converted-{uuid.uuid4().hex[:8]}.srt"
+        try:
+            result = subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(path),
+                    str(converted),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if result.returncode != 0 or not converted.is_file():
+                return ""
+            return srt_to_markdown(
+                converted.read_text(encoding="utf-8", errors="replace")
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        finally:
+            converted.unlink(missing_ok=True)
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    if path.suffix.lower() == ".vtt":
+        return vtt_to_markdown(text)
+    return srt_to_markdown(text)
+
+
+def _write_transcript_from_subtitle(
+    subtitle_path: Path,
+    output_dir: Path,
+    meta: dict[str, Any],
+    *,
+    tool: str,
+    ffmpeg_path: str,
+) -> dict[str, Any] | None:
+    markdown = _subtitle_to_markdown(
+        subtitle_path,
+        output_dir,
+        ffmpeg_path=ffmpeg_path,
     )
+    if not markdown.strip():
+        return None
+    srt_path: Path | None = None
+    if subtitle_path.suffix.lower() == ".srt":
+        srt_path = output_dir / "transcript.srt"
+        if subtitle_path.resolve() != srt_path.resolve():
+            shutil.copyfile(subtitle_path, srt_path)
+    markdown_path = output_dir / "transcript.md"
+    markdown_path.write_text(markdown, encoding="utf-8")
     meta.update(
         {
+            "tool": tool,
             "status": "success",
-            "srt": "transcript.srt",
+            "error": None,
+            "srt": "transcript.srt" if srt_path is not None else None,
             "markdown": "transcript.md",
+            "subtitle_source": subtitle_path.name,
         }
     )
+    write_json(output_dir / "transcript.meta.json", meta)
+    return meta
+
+
+def _extract_embedded_subtitle(
+    video_path: Path,
+    output_dir: Path,
+    *,
+    ffmpeg_path: str,
+) -> Path | None:
+    ffmpeg = resolve_executable(ffmpeg_path)
+    if ffmpeg is None:
+        return None
+    target = output_dir / ".embedded-subtitle.srt"
+    target.unlink(missing_ok=True)
+    try:
+        result = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video_path),
+                "-map",
+                "0:s:0?",
+                "-c:s",
+                "srt",
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 0 and target.is_file() and target.stat().st_size > 0:
+        return target
+    target.unlink(missing_ok=True)
+    return None
+
+
+def transcribe_video(
+    video_path: Path,
+    output_dir: Path,
+    *,
+    executable: str,
+    model: str,
+    language: str,
+    timeout: float,
+    ffmpeg_path: str = "ffmpeg",
+) -> dict[str, Any]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    meta: dict[str, Any] = {
+        "tool": None,
+        "requested_tool": executable,
+        "model": model,
+        "language": language,
+        "status": "failed",
+        "error": None,
+        "srt": None,
+        "markdown": None,
+        "attempts": [],
+    }
+
+    for subtitle in _subtitle_candidates(video_path, language):
+        if subtitle.name.startswith("."):
+            continue
+        result = _write_transcript_from_subtitle(
+            subtitle,
+            output_dir,
+            meta,
+            tool="sidecar-subtitle",
+            ffmpeg_path=ffmpeg_path,
+        )
+        if result is not None:
+            return result
+
+    embedded = _extract_embedded_subtitle(
+        video_path,
+        output_dir,
+        ffmpeg_path=ffmpeg_path,
+    )
+    if embedded is not None:
+        result = _write_transcript_from_subtitle(
+            embedded,
+            output_dir,
+            meta,
+            tool="embedded-subtitle",
+            ffmpeg_path=ffmpeg_path,
+        )
+        embedded.unlink(missing_ok=True)
+        if result is not None:
+            return result
+
+    attempted: list[dict[str, str]] = []
+    missing: list[str] = []
+    for candidate in _asr_executable_candidates(executable):
+        resolved = resolve_executable(candidate)
+        if resolved is None:
+            missing.append(candidate)
+            continue
+        attempt_dir = output_dir / f".asr-{uuid.uuid4().hex[:8]}"
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        kind, command = _asr_command(
+            resolved,
+            video_path,
+            attempt_dir,
+            model=model,
+            language=language,
+        )
+        attempt: dict[str, str] = {
+            "tool": kind,
+            "executable": resolved,
+            "status": "failed",
+        }
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            attempt["error"] = "转录超时"
+            attempted.append(attempt)
+            shutil.rmtree(attempt_dir, ignore_errors=True)
+            continue
+        except OSError as exc:
+            attempt["error"] = f"无法执行: {exc}"
+            attempted.append(attempt)
+            shutil.rmtree(attempt_dir, ignore_errors=True)
+            continue
+        candidates = sorted(
+            attempt_dir.rglob("*.srt"),
+            key=lambda path: path.stat().st_mtime,
+        )
+        if result.returncode != 0 or not candidates:
+            detail = (result.stderr or result.stdout or "").strip()
+            attempt["error"] = detail[-2000:] or "未生成 SRT 文件"
+            attempted.append(attempt)
+            shutil.rmtree(attempt_dir, ignore_errors=True)
+            continue
+
+        srt_path = output_dir / "transcript.srt"
+        os.replace(candidates[0], srt_path)
+        markdown_path = output_dir / "transcript.md"
+        markdown_path.write_text(
+            srt_to_markdown(srt_path.read_text(encoding="utf-8", errors="replace")),
+            encoding="utf-8",
+        )
+        attempt["status"] = "success"
+        attempted.append(attempt)
+        meta.update(
+            {
+                "tool": kind,
+                "status": "success",
+                "error": None,
+                "srt": "transcript.srt",
+                "markdown": "transcript.md",
+                "attempts": attempted,
+            }
+        )
+        shutil.rmtree(attempt_dir, ignore_errors=True)
+        write_json(output_dir / "transcript.meta.json", meta)
+        return meta
+
+    meta["attempts"] = attempted
+    if attempted:
+        meta["error"] = "；".join(
+            f"{item['tool']}: {item.get('error', '转录失败')}"
+            for item in attempted
+        )[-2000:]
+    else:
+        tools = "、".join(missing) or as_text(executable) or "faster-whisper"
+        meta["error"] = (
+            f"未找到可用转录工具（尝试：{tools}）；也没有找到可用的视频字幕轨道。"
+            "请安装 faster-whisper/whisper，或通过 --faster-whisper/--asr-executable "
+            "指定本地命令行工具。"
+        )
     write_json(output_dir / "transcript.meta.json", meta)
     return meta
 
@@ -585,6 +958,7 @@ def render_source_page(
     source_path: str,
     derived_path: str | None,
     transcript_status: str,
+    transcript_tool: str | None,
     publisher_key: str,
     author_key: str,
     confidence: str,
@@ -618,7 +992,7 @@ def render_source_page(
             f'external_id: "{bundle["external_id"]}"',
             f'content_hash: "{bundle["content_hash"]}"',
             f"transcript_status: {transcript_status}",
-            "transcript_tool: faster-whisper",
+            f"transcript_tool: {transcript_tool or 'none'}",
             "compile_status: pending",
             f"publisher_entity: entities/{publisher_key}",
             f"author_entity: entities/{author_key}",
@@ -678,6 +1052,7 @@ def upsert_source_page(
     source_path: str,
     derived_path: str | None,
     transcript_status: str,
+    transcript_tool: str | None,
     publisher_key: str,
     author_key: str,
     confidence: str,
@@ -693,6 +1068,7 @@ def upsert_source_page(
                 source_path=source_path,
                 derived_path=derived_path,
                 transcript_status=transcript_status,
+                transcript_tool=transcript_tool,
                 publisher_key=publisher_key,
                 author_key=author_key,
                 confidence=confidence,
@@ -712,6 +1088,7 @@ def upsert_source_page(
         "captured_at": json.dumps(as_text(bundle.get("captured_at")), ensure_ascii=False),
         "content_hash": json.dumps(as_text(bundle.get("content_hash")), ensure_ascii=False),
         "transcript_status": transcript_status,
+        "transcript_tool": transcript_tool or "none",
         "publisher_entity": f"entities/{publisher_key}",
         "author_entity": f"entities/{author_key}",
         "confidence": confidence,
@@ -793,6 +1170,7 @@ def write_compile_queue(
     publisher_key: str,
     author_key: str,
     transcript_status: str,
+    transcript_tool: str | None = None,
 ) -> Path:
     queue_dir = root / ".compile-queue"
     queue_dir.mkdir(parents=True, exist_ok=True)
@@ -812,6 +1190,7 @@ def write_compile_queue(
             "external_id": bundle["external_id"],
             "title": bundle["title"],
             "transcript_status": transcript_status,
+            "transcript_tool": transcript_tool or "none",
             "publisher_entity": f"entities/{publisher_key}",
             "author_entity": f"entities/{author_key}",
             "warnings": bundle.get("warnings", []),
@@ -845,6 +1224,7 @@ def import_one(
         source_path = existing / as_text(bundle.get("primary_path"))
         output_dir = derived_dir(root, bundle)
         transcript_meta_path = output_dir / "transcript.meta.json"
+        transcript_meta: dict[str, Any] = {}
         if transcript_meta_path.is_file():
             try:
                 transcript_meta = read_json(transcript_meta_path)
@@ -857,6 +1237,24 @@ def import_one(
             transcript_status = "failed"
         else:
             transcript_status = "not_applicable"
+        retried_transcription = False
+        if (
+            as_text(bundle["content_type"]) == "video"
+            and transcript_status != "success"
+            and not no_transcribe
+        ):
+            transcript_meta = transcribe_video(
+                source_path,
+                output_dir,
+                executable=asr_executable,
+                model=asr_model,
+                language=asr_language,
+                timeout=asr_timeout,
+                ffmpeg_path="ffmpeg",
+            )
+            transcript_status = as_text(transcript_meta.get("status")) or "failed"
+            retried_transcription = transcript_status == "success"
+        transcript_tool = as_text(transcript_meta.get("tool")) or None
         transcript_markdown = output_dir / "transcript.md"
         derived_path = (
             transcript_markdown
@@ -885,13 +1283,18 @@ def import_one(
             as_text(existing_manifest.get(field)) != as_text(bundle.get(field))
             for field in ("title", "author", "canonical_url", "published_at")
         )
-        needs_compile = metadata_changed or not source_page_existed
+        needs_compile = (
+            metadata_changed
+            or not source_page_existed
+            or retried_transcription
+        )
         source_page = upsert_source_page(
             root,
             bundle,
             source_path=source_path.relative_to(root).as_posix(),
             derived_path=derived_path.relative_to(root).as_posix() if derived_path else None,
             transcript_status=transcript_status,
+            transcript_tool=transcript_tool,
             publisher_key=publisher_key,
             author_key=author_key,
             confidence="low" if transcript_status == "failed" else "medium",
@@ -908,6 +1311,7 @@ def import_one(
                 publisher_key=publisher_key,
                 author_key=author_key,
                 transcript_status=transcript_status,
+                transcript_tool=transcript_tool,
             )
         if move:
             shutil.rmtree(bundle_dir, ignore_errors=True)
@@ -925,7 +1329,8 @@ def import_one(
         shutil.rmtree(bundle_dir, ignore_errors=True)
 
     source_path = destination / as_text(bundle.get("primary_path"))
-    transcript_meta: dict[str, Any]
+    transcript_meta: dict[str, Any] = {}
+    transcript_tool: str | None = None
     derived_path: Path | None = None
     if as_text(bundle["content_type"]) == "video" and not no_transcribe:
         output_dir = derived_dir(root, bundle)
@@ -936,8 +1341,10 @@ def import_one(
             model=asr_model,
             language=asr_language,
             timeout=asr_timeout,
+            ffmpeg_path="ffmpeg",
         )
         transcript_status = as_text(transcript_meta.get("status")) or "failed"
+        transcript_tool = as_text(transcript_meta.get("tool")) or None
         if transcript_status == "success":
             derived_path = output_dir / "transcript.md"
     elif as_text(bundle["content_type"]) == "video":
@@ -965,6 +1372,7 @@ def import_one(
         source_path=source_path.relative_to(root).as_posix(),
         derived_path=derived_path.relative_to(root).as_posix() if derived_path else None,
         transcript_status=transcript_status,
+        transcript_tool=transcript_tool,
         publisher_key=publisher_key,
         author_key=author_key,
         confidence=confidence,
@@ -994,6 +1402,7 @@ def import_one(
         publisher_key=publisher_key,
         author_key=author_key,
         transcript_status=transcript_status,
+        transcript_tool=transcript_tool,
     )
     append_log(root, bundle, transcript_status=transcript_status, today=today)
     return {
@@ -1003,6 +1412,8 @@ def import_one(
         "source_page": source_page.relative_to(root).as_posix(),
         "derived_path": derived_path.relative_to(root).as_posix() if derived_path else None,
         "transcript_status": transcript_status,
+        "transcript_tool": transcript_tool,
+        "transcript_error": as_text(transcript_meta.get("error")) or None,
         "queue": queue_path.relative_to(root).as_posix(),
         "publisher_entity": f"entities/{publisher_key}",
         "author_entity": f"entities/{author_key}",
@@ -1076,7 +1487,13 @@ def main() -> int:
     parser.add_argument("--bundle-root", required=True, type=Path, help="Directory containing bundles")
     parser.add_argument("--move", action="store_true", help="Remove bundle directories after import")
     parser.add_argument("--no-transcribe", action="store_true", help="Skip video transcription")
-    parser.add_argument("--faster-whisper", default="faster-whisper", help="faster-whisper executable")
+    parser.add_argument(
+        "--faster-whisper",
+        "--asr-executable",
+        dest="asr_executable",
+        default="faster-whisper",
+        help="ASR executable; defaults to faster-whisper with automatic tool fallback",
+    )
     parser.add_argument("--asr-model", default="base", help="ASR model, default base")
     parser.add_argument("--asr-language", default="zh", help="ASR language, default zh")
     parser.add_argument("--asr-timeout", type=float, default=3600.0, help="ASR timeout seconds")
@@ -1089,7 +1506,7 @@ def main() -> int:
             args.bundle_root,
             move=args.move,
             no_transcribe=args.no_transcribe,
-            asr_executable=args.faster_whisper,
+            asr_executable=args.asr_executable,
             asr_model=args.asr_model,
             asr_language=args.asr_language,
             asr_timeout=args.asr_timeout,
@@ -1109,6 +1526,8 @@ def main() -> int:
                 print(f"  编译队列: {item['queue']}")
             if item.get("error"):
                 print(f"  错误: {item['error']}")
+            if item.get("transcript_error"):
+                print(f"  转录告警: {item['transcript_error']}")
         print(
             f"汇总: imported={report['imported']}, skipped={report['skipped']}, "
             f"failed={report['failed']}"

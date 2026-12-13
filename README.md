@@ -123,7 +123,8 @@ python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
 
 默认行为：
 
-- 原始资料写入 `raw/`，视频使用 `faster-whisper base` 转录到 `raw/derived/`。
+- 原始资料写入 `raw/`。视频优先保存平台字幕或自动字幕；没有外挂字幕时会检查内嵌字幕轨道，最后才调用 ASR 转录到 `raw/derived/`。
+- ASR 默认按 `faster-whisper`、`whisper-ctranslate2`、`whisper`、`mlx_whisper` 的顺序自动查找本机工具；也可用 `--asr-executable` 指定命令。
 - 生成来源页骨架、公众号发布者实体和作者实体；非微信平台生成作者/频道实体。
 - 在 `.compile-queue/` 写入待编译任务。随后由 `$llm-wiki` 完成来源摘要、关键主张和引用定位。
 
@@ -145,10 +146,19 @@ python3 <skill-dir>/scripts/import_source.py \
   --asr-model base
 ```
 
-内置 crawler 的第三方依赖位于 `scripts/crawler/requirements.txt`。运行抓取前需安装依赖，并确保 `yt-dlp`、`ffmpeg`、`ffprobe` 和可选的 `faster-whisper` 在 `PATH` 中。
+内置 crawler 的第三方依赖位于 `scripts/crawler/requirements.txt`。运行抓取前需安装依赖，并确保 `yt-dlp`、`ffmpeg`、`ffprobe` 在 `PATH` 中。视频没有字幕时还需要至少一个 ASR 命令，例如 `faster-whisper` 或 OpenAI `whisper`。
 
 ```bash
 python3 -m pip install -r <skill-dir>/scripts/crawler/requirements.txt
+python3 -m pip install -U faster-whisper
+```
+
+若 Agent 运行环境的 `PATH` 很精简，脚本也会额外检查 `~/.local/bin`、`~/anaconda3/bin`、`~/miniconda3/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。也可显式传入：
+
+```bash
+python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
+  --wiki-root /path/to/knowledge \
+  --asr-executable ~/.local/bin/faster-whisper
 ```
 
 ### Query

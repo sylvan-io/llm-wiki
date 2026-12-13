@@ -66,7 +66,7 @@ python3 <skill-dir>/scripts/crawl.py crawl '<url>' \
   --wiki-root '<target-root>'
 ```
 
-3. importer 会完成确定性步骤：内容哈希去重、原始资料原子写入 `raw/`、视频转录、来源页骨架、公众号发布者/作者实体页、index/log 和 `.compile-queue/` 任务。
+3. importer 会完成确定性步骤：内容哈希去重、原始资料原子写入 `raw/`、字幕/视频转录、来源页骨架、公众号发布者/作者实体页、index/log 和 `.compile-queue/` 任务。视频转录先使用外挂字幕或内嵌字幕轨道，再按 `faster-whisper`、`whisper-ctranslate2`、`whisper`、`mlx_whisper` 的顺序查找本机 ASR 工具；可用 `--asr-executable` 指定工具。
 4. 使用队列脚本选择待编译来源：
 
 ```bash
@@ -82,7 +82,7 @@ python3 <skill-dir>/scripts/compile_queue.py --root '<target-root>' \
 ```
 
 7. 再次更新 index/log 并运行 lint。
-8. 不要为视频编造未转录内容；转录失败时只总结可确认的元数据，并在来源页保留缺口。
+8. 不要为视频编造未转录内容；转录失败时只总结可确认的元数据，并在来源页保留缺口。安装或指定 ASR 工具后，可用同一 URL 重新运行 crawler；重复内容会自动重试失败的字幕/转录。
 
 ### Query
 
